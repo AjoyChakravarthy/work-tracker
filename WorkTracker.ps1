@@ -167,6 +167,7 @@ $script:Config = [ordered]@{
     windowLeft              = $null
     windowTop               = $null
     alwaysOnTop             = $false   # false: widget sits on the desktop behind other windows
+    trackAllApps            = $true    # false: only the pinned apps listed under "apps" are tracked
     # While you are away (idle or locked), time still counts as work if one of these
     # processes is busy: using at least cpuPercent of a core within the last graceSeconds.
     backgroundWork          = [ordered]@{
@@ -732,6 +733,7 @@ function Invoke-Tick {
     # Which apps are running now: pinned apps by process name (they may have no window,
     # like Claude Code in a terminal), plus every app that has a window open.
     $runningNow = @{}
+    $pinnedNames = @($script:Config.apps | ForEach-Object { $_.name })
     foreach ($app in $script:Config.apps) {
         foreach ($p in $app.processes) {
             $found = [System.Diagnostics.Process]::GetProcessesByName($p)
@@ -745,8 +747,9 @@ function Invoke-Tick {
         if ($appPid -eq $PID) { continue }
         try {
             $proc = [System.Diagnostics.Process]::GetProcessById($appPid)
-            $runningNow[(Get-AppName $proc $parts[1])] = $true
+            $appName = Get-AppName $proc $parts[1]
             $proc.Dispose()
+            if ($script:Config.trackAllApps -or $pinnedNames -contains $appName) { $runningNow[$appName] = $true }
         } catch { }
     }
 
@@ -759,6 +762,7 @@ function Invoke-Tick {
                 $proc = [System.Diagnostics.Process]::GetProcessById($fgPid)
                 $fgApp = Get-AppName $proc ([WtNative]::ForegroundTitle())
                 $proc.Dispose()
+                if (-not $script:Config.trackAllApps -and $pinnedNames -notcontains $fgApp) { $fgApp = $null }
             }
         } catch { }
     }
@@ -1020,6 +1024,7 @@ function Show-History {
     $sv.VerticalScrollBarVisibility = 'Auto'
     $sv.Content = $g
     $win.Content = $sv
+    $script:HistoryWin = $win
     $win.Show()
     [void]$win.Activate()
 }
@@ -1034,11 +1039,23 @@ function Stop-App {
     [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
 }
 
-function Save-Snapshot($path) {
+# Renders a window to a PNG at 2x scale (used for tests and README screenshots).
+function Save-Snapshot($path, $target) {
     try {
-        $window.UpdateLayout()
-        $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap([int]$window.ActualWidth, [int]$window.ActualHeight, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
-        $rtb.Render($window)
+        if (-not $target) { $target = $window }
+        $visual = $target
+        if ($target.Content -is [System.Windows.FrameworkElement]) { $visual = $target.Content }
+        $visual.UpdateLayout()
+        $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap([int]($visual.ActualWidth * 2), [int]($visual.ActualHeight * 2), 192, 192, [System.Windows.Media.PixelFormats]::Pbgra32)
+        if ($target.Background -and $target.Background.ToString() -ne '#00FFFFFF') {
+            # Opaque windows: paint the window background behind the content.
+            $dv = New-Object System.Windows.Media.DrawingVisual
+            $dc = $dv.RenderOpen()
+            $dc.DrawRectangle($target.Background, $null, (New-Object System.Windows.Rect(0, 0, $visual.ActualWidth, $visual.ActualHeight)))
+            $dc.Close()
+            $rtb.Render($dv)
+        }
+        $rtb.Render($visual)
         $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
         [void]$enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($rtb))
         $fs = [System.IO.File]::Create($path)
@@ -1147,7 +1164,11 @@ if ($ExitAfterSeconds -gt 0) {
     $exitTimer.add_Tick({
         $exitTimer.Stop()
         Invoke-SafeTick
-        if ($SnapshotPath) { Save-Snapshot $SnapshotPath }
+        if ($SnapshotPath) {
+            Save-Snapshot $SnapshotPath
+            if ($script:Greet -and $script:Greet.IsVisible) { Save-Snapshot ($SnapshotPath -replace '\.png$', '-greeting.png') $script:Greet }
+            if ($script:HistoryWin -and $script:HistoryWin.IsVisible) { Save-Snapshot ($SnapshotPath -replace '\.png$', '-history.png') $script:HistoryWin }
+        }
         Stop-App
     })
     $exitTimer.Start()
