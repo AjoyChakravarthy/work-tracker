@@ -1,0 +1,4 @@
+# Personal tracking data and per-machine settings stay local
+data/
+config.json
+*.tmp
