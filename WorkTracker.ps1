@@ -402,7 +402,7 @@ function Get-Brush($hex) { (New-Object System.Windows.Media.BrushConverter).Conv
 
       <Border Height="1" Background="#22FFFFFF" Margin="0,10,0,8"/>
 
-      <ScrollViewer MaxHeight="250" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer x:Name="AppsScroll" MaxHeight="250" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <Grid x:Name="AppsGrid">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
@@ -428,11 +428,81 @@ function Get-Brush($hex) { (New-Object System.Windows.Media.BrushConverter).Conv
 </Window>
 '@
 
+# Slim, dark scrollbars that match the widget (used by the app list and the History window).
+[xml]$scrollXaml = @'
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style x:Key="WtThumb" TargetType="Thumb">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Thumb">
+          <Border x:Name="T" Background="#45FFFFFF" CornerRadius="3"/>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="T" Property="Background" Value="#75FFFFFF"/></Trigger>
+            <Trigger Property="IsDragging" Value="True"><Setter TargetName="T" Property="Background" Value="#4ADE80"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="WtPage" TargetType="RepeatButton">
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="IsTabStop" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="6"/>
+    <Setter Property="MinWidth" Value="6"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ScrollBar">
+          <Border Background="#14FFFFFF" CornerRadius="3">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Style="{StaticResource WtPage}"/></Track.DecreaseRepeatButton>
+              <Track.Thumb><Thumb Style="{StaticResource WtThumb}"/></Track.Thumb>
+              <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Style="{StaticResource WtPage}"/></Track.IncreaseRepeatButton>
+            </Track>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="Orientation" Value="Horizontal">
+        <Setter Property="Width" Value="Auto"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Height" Value="6"/>
+        <Setter Property="MinHeight" Value="6"/>
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="ScrollBar">
+              <Border Background="#14FFFFFF" CornerRadius="3">
+                <Track x:Name="PART_Track">
+                  <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageLeftCommand" Style="{StaticResource WtPage}"/></Track.DecreaseRepeatButton>
+                  <Track.Thumb><Thumb Style="{StaticResource WtThumb}"/></Track.Thumb>
+                  <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageRightCommand" Style="{StaticResource WtPage}"/></Track.IncreaseRepeatButton>
+                </Track>
+              </Border>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+</ResourceDictionary>
+'@
+function New-ScrollStyles { [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $scrollXaml)) }
+
 try { [WtNative]::SetAppId('WorkHoursTracker.Widget') } catch { }
 $window = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+$window.Resources.MergedDictionaries.Add((New-ScrollStyles))
 $ui = @{}
 foreach ($n in 'Root', 'Dot', 'TxtState', 'BtnHide', 'BtnHistory', 'TxtWorked', 'TxtTarget', 'BarFillCol', 'BarRestCol',
-    'BarFill', 'TxtRemain', 'TxtStarted', 'TxtEnded', 'AppsGrid', 'TxtTargetInput', 'BtnReset', 'BtnPause') {
+    'BarFill', 'TxtRemain', 'TxtStarted', 'TxtEnded', 'AppsGrid', 'AppsScroll', 'TxtTargetInput', 'BtnReset', 'BtnPause') {
     $ui[$n] = $window.FindName($n)
 }
 
@@ -463,6 +533,12 @@ function Add-GridText($grid, $row, $col, $text, $brush, $size, $align) {
 }
 
 # App rows: name, running time, in-focus time.
+# Leave a gap between the list and its scrollbar whenever the scrollbar is showing.
+$ui.AppsScroll.add_ScrollChanged({
+    $gap = if ($ui.AppsScroll.ComputedVerticalScrollBarVisibility -eq 'Visible') { 10 } else { 0 }
+    if ($ui.AppsGrid.Margin.Right -ne $gap) { $ui.AppsGrid.Margin = New-Object System.Windows.Thickness(0, 0, $gap, 0) }
+})
+
 # The list is rebuilt on every refresh: pinned apps from config.json first, then every
 # other app seen today, most used first. Apps that are closed now are shown dimmed.
 $script:RunningNow = @{}
@@ -1024,6 +1100,7 @@ function Show-History {
     $sv.VerticalScrollBarVisibility = 'Auto'
     $sv.Content = $g
     $win.Content = $sv
+    $win.Resources.MergedDictionaries.Add((New-ScrollStyles))
     $script:HistoryWin = $win
     $win.Show()
     [void]$win.Activate()
