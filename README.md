@@ -8,7 +8,7 @@ It is a single PowerShell script using the PowerShell 5.1 and WPF that ship with
 Windows 10 and 11. There is nothing to install and nothing leaves your computer.
 
 <p align="center">
-  <img src="docs/widget-working.png" alt="The widget while working" width="310">
+  <img src="docs/widget-working.png" alt="The widget while working" width="320">
 </p>
 
 ## Contents
@@ -57,8 +57,9 @@ the hours already recorded.
 | Big number | Time worked today, next to your target |
 | Bar and line below | Progress to the target and time remaining |
 | Started / Stopped | When work first counted today, and when it last counted. Shows **Working now** while the timer runs |
+| This week | Hours worked this week against the weekly target, with time left. The bar is blue and turns green when the weekly target is met |
 | Apps today | Every app open or used today. **Running** is how long it was open; **In focus** is how long it was the window you were using. Closed apps are dimmed |
-| Target box | Hours per day. Type `8`, `7.5` or `7:30` and press Enter |
+| Day / Week boxes | Daily and weekly targets in hours. Type `8`, `7.5` or `7:30` and press Enter. A weekly target of `0` turns it off |
 
 The widget sits on the desktop behind your other windows. Drag it anywhere; it
 remembers its position. Its taskbar button shows the current time on hover and fills
@@ -80,6 +81,9 @@ the screen.
 You get a Windows notification at 90% of the target, and another with a sound at
 100%. The widget turns red and comes to the front, and it reminds you every 15
 minutes for as long as you keep working.
+
+The weekly target works alongside it: you get one notification when the week's
+total reaches the weekly target, and the weekly line turns green.
 
 <p align="center">
   <img src="docs/widget-target-reached.png" alt="The widget after the target is reached" width="310">
@@ -131,6 +135,8 @@ the right counters.
 - Today's record is written to `data\YYYY-MM.json` once a minute and on quit, pause,
   target changes and alerts. A crash loses at most a minute.
 - At midnight the day is closed and a new one starts.
+- The weekly total is the saved days of the current week plus today's live time. The
+  week starts on Monday unless `weekStartsOn` says otherwise.
 
 **Staying on the desktop**
 
@@ -145,6 +151,8 @@ the right counters.
 | Setting | Default | Meaning |
 |---|---|---|
 | `targetHours` | `8` | Daily target; also set from the widget |
+| `weeklyTargetHours` | `40` | Weekly target; also set from the widget. `0` turns it off |
+| `weekStartsOn` | `Monday` | First day of the week, e.g. `Sunday` |
 | `idleMinutes` | `5` | Minutes without input before you count as away |
 | `tickSeconds` | `5` | How often the tracker checks |
 | `warnAtPercent` | `90` | Early heads-up; `0` turns it off |

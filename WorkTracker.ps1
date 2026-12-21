@@ -159,7 +159,9 @@ if (-not $DataRoot) {
 
 $script:Config = [ordered]@{
     targetHours             = 8
-    idleMinutes             = 5
+    weeklyTargetHours       = 40       # 0 turns the weekly target off
+    weekStartsOn            = 'Monday'
+    idleMinutes            = 5
     tickSeconds             = 5
     warnAtPercent           = 90
     overtimeReminderMinutes = 15
@@ -245,6 +247,36 @@ function Get-Num($h, $key) {
     return 0.0
 }
 
+# First day of the week that contains $date, honouring weekStartsOn.
+function Get-WeekStart($date) {
+    $first = [System.DayOfWeek]::Monday
+    try { $first = [System.DayOfWeek][string]$script:Config.weekStartsOn } catch { }
+    $back = (([int]$date.DayOfWeek - [int]$first) + 7) % 7
+    return $date.Date.AddDays(-$back)
+}
+
+# Adds up the days of this week before today, so the weekly total is that plus today's live time.
+function Update-WeekPrior {
+    $todayDate = [DateTime]::ParseExact($script:Today.date, 'yyyy-MM-dd', $script:Inv)
+    $sum = 0.0
+    $alerted = [bool]$script:Today.weekAlerted
+    $months = @{}
+    $d = Get-WeekStart $todayDate
+    while ($d -lt $todayDate) {
+        $mk = $d.ToString('yyyy-MM', $script:Inv)
+        if (-not $months.ContainsKey($mk)) { $months[$mk] = if ($mk -eq $script:MonthKey) { $script:Month } else { Read-Month $mk } }
+        $key = $d.ToString('yyyy-MM-dd', $script:Inv)
+        if ($months[$mk].Contains($key)) {
+            $rec = $months[$mk][$key]
+            $sum += Get-Num $rec 'workedSec'
+            if ($rec.Contains('weekAlerted') -and $rec['weekAlerted']) { $alerted = $true }
+        }
+        $d = $d.AddDays(1)
+    }
+    $script:WeekPriorSec = $sum
+    $script:WeekAlerted = $alerted
+}
+
 function Start-Day($dateKey) {
     $monthKey = $dateKey.Substring(0, 7)
     $script:MonthKey = $monthKey
@@ -258,6 +290,7 @@ function Start-Day($dateKey) {
         backgroundSec = Get-Num $rec 'backgroundSec'
         startedAt    = ''          # 'HH:mm' when work first counted today
         endedAt      = ''          # 'HH:mm' when work last counted today
+        weekAlerted  = $false      # the weekly-target alert fired on this day
         targetHours  = [double]$script:Config.targetHours
         warned       = $false
         alerted      = $false
@@ -268,6 +301,7 @@ function Start-Day($dateKey) {
         if ($rec.Contains('targetHours') -and $null -ne $rec['targetHours']) { $today.targetHours = [double]$rec['targetHours'] }
         if ($rec.Contains('startedAt') -and $rec['startedAt']) { $today.startedAt = [string]$rec['startedAt'] }
         if ($rec.Contains('endedAt') -and $rec['endedAt']) { $today.endedAt = [string]$rec['endedAt'] }
+        if ($rec.Contains('weekAlerted')) { $today.weekAlerted = [bool]$rec['weekAlerted'] }
         $today.warned = [bool]$rec['warned']
         $today.alerted = [bool]$rec['alerted']
         if ($rec.Contains('apps') -and $rec['apps']) {
@@ -283,6 +317,7 @@ function Start-Day($dateKey) {
         if (-not $today.apps.ContainsKey($app.name)) { $today.apps[$app.name] = @{ runningSec = 0.0; focusSec = 0.0 } }
     }
     $script:Today = $today
+    Update-WeekPrior
 }
 
 function Save-Today {
@@ -300,6 +335,7 @@ function Save-Today {
             backgroundSec = [int][Math]::Round($t.backgroundSec)
             startedAt    = $t.startedAt
             endedAt      = $t.endedAt
+            weekAlerted  = $t.weekAlerted
             targetHours  = $t.targetHours
             warned       = $t.warned
             alerted      = $t.alerted
@@ -339,7 +375,7 @@ function Get-Brush($hex) { (New-Object System.Windows.Media.BrushConverter).Conv
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Work Tracker" Width="310" SizeToContent="Height"
+        Title="Work Tracker" Width="320" SizeToContent="Height"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="False" ShowInTaskbar="True" ResizeMode="CanMinimize"
         FontFamily="Segoe UI" UseLayoutRounding="True">
@@ -400,6 +436,19 @@ function Get-Brush($hex) { (New-Object System.Windows.Media.BrushConverter).Conv
         <TextBlock x:Name="TxtEnded" DockPanel.Dock="Right" Text="" Foreground="#9AA4B2" FontSize="12" ToolTip="When work last counted today"/>
       </DockPanel>
 
+      <DockPanel Margin="0,12,0,0" LastChildFill="False">
+        <TextBlock Text="This week" Foreground="#9AA4B2" FontSize="12"/>
+        <TextBlock x:Name="TxtWeek" DockPanel.Dock="Right" Text="" Foreground="#E6EAF0" FontSize="12"/>
+      </DockPanel>
+      <Grid Height="4" Margin="0,5,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition x:Name="WeekFillCol" Width="0*"/>
+          <ColumnDefinition x:Name="WeekRestCol" Width="1*"/>
+        </Grid.ColumnDefinitions>
+        <Border Grid.ColumnSpan="2" Background="#26FFFFFF" CornerRadius="2"/>
+        <Border x:Name="WeekFill" Grid.Column="0" Background="#60A5FA" CornerRadius="2"/>
+      </Grid>
+
       <Border Height="1" Background="#22FFFFFF" Margin="0,10,0,8"/>
 
       <ScrollViewer x:Name="AppsScroll" MaxHeight="250" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -415,11 +464,14 @@ function Get-Brush($hex) { (New-Object System.Windows.Media.BrushConverter).Conv
       <Border Height="1" Background="#22FFFFFF" Margin="0,8,0,10"/>
 
       <DockPanel LastChildFill="False">
-        <TextBlock Text="Target" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center"/>
-        <TextBox x:Name="TxtTargetInput" Width="46" Margin="7,0,4,0" Padding="3,2" FontSize="12"
+        <TextBlock Text="Day" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" ToolTip="Daily target in hours"/>
+        <TextBox x:Name="TxtTargetInput" Width="40" Margin="6,0,10,0" Padding="3,2" FontSize="12"
                  Background="#22FFFFFF" Foreground="White" CaretBrush="White" BorderBrush="#40FFFFFF"
-                 TextAlignment="Center" VerticalAlignment="Center" ToolTip="Hours per day, e.g. 8, 7.5 or 7:30. Press Enter to apply."/>
-        <TextBlock Text="h" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center"/>
+                 TextAlignment="Center" VerticalAlignment="Center" ToolTip="Daily target in hours, e.g. 8, 7.5 or 7:30. Press Enter to apply."/>
+        <TextBlock Text="Week" Foreground="#9AA4B2" FontSize="12" VerticalAlignment="Center" ToolTip="Weekly target in hours"/>
+        <TextBox x:Name="TxtWeekInput" Width="40" Margin="6,0,0,0" Padding="3,2" FontSize="12"
+                 Background="#22FFFFFF" Foreground="White" CaretBrush="White" BorderBrush="#40FFFFFF"
+                 TextAlignment="Center" VerticalAlignment="Center" ToolTip="Weekly target in hours, e.g. 40. Press Enter to apply. 0 turns it off."/>
         <Button x:Name="BtnReset" DockPanel.Dock="Right" Style="{StaticResource Flat}" Content="Reset" Margin="5,0,0,0" ToolTip="Reset today's totals"/>
         <Button x:Name="BtnPause" DockPanel.Dock="Right" Style="{StaticResource Flat}" Content="Pause"/>
       </DockPanel>
@@ -502,7 +554,8 @@ $window = [System.Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNod
 $window.Resources.MergedDictionaries.Add((New-ScrollStyles))
 $ui = @{}
 foreach ($n in 'Root', 'Dot', 'TxtState', 'BtnHide', 'BtnHistory', 'TxtWorked', 'TxtTarget', 'BarFillCol', 'BarRestCol',
-    'BarFill', 'TxtRemain', 'TxtStarted', 'TxtEnded', 'AppsGrid', 'AppsScroll', 'TxtTargetInput', 'BtnReset', 'BtnPause') {
+    'BarFill', 'TxtRemain', 'TxtStarted', 'TxtEnded', 'AppsGrid', 'AppsScroll', 'TxtTargetInput', 'BtnReset', 'BtnPause',
+    'TxtWeek', 'WeekFillCol', 'WeekRestCol', 'WeekFill', 'TxtWeekInput') {
     $ui[$n] = $window.FindName($n)
 }
 
@@ -699,6 +752,26 @@ function Test-Alerts {
     }
 }
 
+function Get-WeekSec { return ([double]$script:WeekPriorSec + $script:Today.workedSec) }
+
+# One alert per week when the weekly target is reached.
+function Test-WeekAlert {
+    $target = [double]$script:Config.weeklyTargetHours * 3600
+    if ($target -le 0) { return }
+    $week = Get-WeekSec
+    if ($script:WeekAlerted -and $week -lt $target) {
+        # The weekly target was raised after the alert fired.
+        $script:WeekAlerted = $false
+        $script:Today.weekAlerted = $false
+    }
+    if (-not $script:WeekAlerted -and $week -ge $target) {
+        $script:WeekAlerted = $true
+        $script:Today.weekAlerted = $true
+        Show-Alert 'Weekly target reached' ("You have worked {0} this week. Target was {1}." -f (Format-Dur $week), (Format-Target $script:Config.weeklyTargetHours))
+        Save-Today
+    }
+}
+
 function Update-UI {
     $t = $script:Today
     $target = $t.targetHours * 3600
@@ -713,6 +786,19 @@ function Update-UI {
     if ($target -le 0) { $ui.TxtRemain.Text = 'No target set' }
     elseif ($over) { $ui.TxtRemain.Text = 'Target reached - ' + (Format-Dur ($t.workedSec - $target)) + ' over' }
     else { $ui.TxtRemain.Text = (Format-Dur ($target - $t.workedSec)) + ' remaining' }
+    # Weekly total: earlier days of this week plus today so far.
+    $week = Get-WeekSec
+    $weekTarget = [double]$script:Config.weeklyTargetHours * 3600
+    $weekPct = if ($weekTarget -gt 0) { [Math]::Min(1.0, $week / $weekTarget) } else { 0.0 }
+    $weekMet = ($weekTarget -gt 0 -and $week -ge $weekTarget)
+    $ui.TxtWeek.Text = if ($weekTarget -le 0) { Format-Dur $week }
+        elseif ($weekMet) { '{0} / {1} - {2} over' -f (Format-Dur $week), (Format-Target $script:Config.weeklyTargetHours), (Format-Dur ($week - $weekTarget)) }
+        else { '{0} / {1} - {2} left' -f (Format-Dur $week), (Format-Target $script:Config.weeklyTargetHours), (Format-Dur ($weekTarget - $week)) }
+    $ui.WeekFillCol.Width = New-Object System.Windows.GridLength($weekPct, [System.Windows.GridUnitType]::Star)
+    $ui.WeekRestCol.Width = New-Object System.Windows.GridLength((1 - $weekPct), [System.Windows.GridUnitType]::Star)
+    $ui.WeekFill.Background = if ($weekMet) { $script:Colors.green } else { $script:Colors.blue }
+    $ui.TxtWeek.Foreground = if ($weekMet) { $script:Colors.green } else { $script:Colors.text }
+
     $ui.TxtStarted.Text = if ($t.startedAt) { 'Started ' + (Format-Clock $t.startedAt) } else { 'Not started yet' }
     $working = ($script:State -eq 'Active' -or $script:State -eq 'Agents working')
     $ui.TxtEnded.Text = if ($working) { 'Working now' } elseif ($t.endedAt) { 'Stopped ' + (Format-Clock $t.endedAt) } else { '' }
@@ -744,7 +830,7 @@ function Update-UI {
     $window.Title = "$title - $($script:State) - Work Tracker"
     $tb = $window.TaskbarItemInfo
     if ($tb) {
-        $tb.Description = $ui.TxtRemain.Text
+        $tb.Description = $ui.TxtRemain.Text + ' | Week: ' + $ui.TxtWeek.Text
         $tb.ProgressValue = $pct
         $tb.ProgressState = if ($target -le 0) { 'None' }
             elseif ($over) { 'Error' }
@@ -852,6 +938,7 @@ function Invoke-Tick {
     $script:RunningNow = $runningNow
 
     Test-Alerts
+    Test-WeekAlert
     if (($now - $script:LastSave).TotalSeconds -ge 60) { Save-Today }
     Update-UI
 }
@@ -880,16 +967,31 @@ function Switch-Visible {
     }
 }
 
+# '8', '7.5', '7,5' or '7:30' -> hours as a number; $null when it is not a valid amount.
+function ConvertFrom-HoursText($raw) {
+    $raw = ([string]$raw).Trim()
+    if ($raw -match '^(\d{1,3}):(\d{1,2})$') { return ([int]$Matches[1] + ([int]$Matches[2] / 60.0)) }
+    $d = 0.0
+    if ([double]::TryParse($raw.Replace(',', '.'), [System.Globalization.NumberStyles]::Float, $script:Inv, [ref]$d)) { return $d }
+    return $null
+}
+
+function Set-WeekTargetFromInput {
+    $hours = ConvertFrom-HoursText $ui.TxtWeekInput.Text
+    if ($null -ne $hours -and $hours -ge 0 -and $hours -le 168) {
+        $hours = [Math]::Round($hours, 4)
+        if ($hours -ne [double]$script:Config.weeklyTargetHours) {
+            $script:Config.weeklyTargetHours = $hours
+            Save-Config
+            Invoke-SafeTick
+        }
+    }
+    $ui.TxtWeekInput.Text = ([Math]::Round([double]$script:Config.weeklyTargetHours, 2)).ToString('0.##', $script:Inv)
+}
+
 function Set-TargetFromInput($raw) {
     if ($null -eq $raw) { $raw = $ui.TxtTargetInput.Text }
-    $raw = ([string]$raw).Trim()
-    $hours = $null
-    if ($raw -match '^(\d{1,2}):(\d{1,2})$') {
-        $hours = [int]$Matches[1] + ([int]$Matches[2] / 60.0)
-    } else {
-        $d = 0.0
-        if ([double]::TryParse($raw.Replace(',', '.'), [System.Globalization.NumberStyles]::Float, $script:Inv, [ref]$d)) { $hours = $d }
-    }
+    $hours = ConvertFrom-HoursText $raw
     if ($null -ne $hours -and $hours -ge 0 -and $hours -le 24) {
         $hours = [Math]::Round($hours, 4)
         if ($hours -ne $script:Today.targetHours) {
@@ -971,6 +1073,10 @@ function Show-Greeting {
     } else {
         'Ready to start your work day? The timer begins when you press Start work.'
     }
+    $weekSoFar = Get-WeekSec
+    if ($weekSoFar -ge 60 -and [double]$script:Config.weeklyTargetHours -gt 0) {
+        $g.FindName('GMessage').Text += " This week: $(Format-Dur $weekSoFar) of $(Format-Target $script:Config.weeklyTargetHours)."
+    }
     $script:GreetTarget = $g.FindName('GTarget')
     $script:GreetTarget.Text = ([Math]::Round($t.targetHours, 2)).ToString('0.##', $script:Inv)
     $g.FindName('GStart').add_Click({
@@ -1004,6 +1110,8 @@ function Reset-Today {
     $t.backgroundSec = 0.0
     $t.startedAt = ''
     $t.endedAt = ''
+    $t.weekAlerted = $false
+    Update-WeekPrior
     $t.warned = $false
     $t.alerted = $false
     $t.lastRemindAt = 0.0
@@ -1154,6 +1262,17 @@ $ui.TxtTargetInput.add_KeyDown({
     param($s, $e)
     if ($e.Key -eq 'Return') {
         try { Set-TargetFromInput } catch { Write-Log "Target: $_" }
+        [System.Windows.Input.Keyboard]::ClearFocus()
+        $e.Handled = $true
+    }
+})
+
+$ui.TxtWeekInput.Text = ([Math]::Round([double]$script:Config.weeklyTargetHours, 2)).ToString('0.##', $script:Inv)
+$ui.TxtWeekInput.add_LostFocus({ try { Set-WeekTargetFromInput } catch { Write-Log "Week target: $_" } })
+$ui.TxtWeekInput.add_KeyDown({
+    param($s, $e)
+    if ($e.Key -eq 'Return') {
+        try { Set-WeekTargetFromInput } catch { Write-Log "Week target: $_" }
         [System.Windows.Input.Keyboard]::ClearFocus()
         $e.Handled = $true
     }
