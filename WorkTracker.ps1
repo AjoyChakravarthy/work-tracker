@@ -170,8 +170,9 @@ $script:Config = [ordered]@{
     windowTop               = $null
     alwaysOnTop             = $false   # false: widget sits on the desktop behind other windows
     trackAllApps            = $true    # false: only the pinned apps listed under "apps" are tracked
-    # While you are away (idle or locked), time still counts as work if one of these
+    # While you are idle (screen not locked), time still counts as work if one of these
     # processes is busy: using at least cpuPercent of a core within the last graceSeconds.
+    # A locked screen never counts.
     backgroundWork          = [ordered]@{
         enabled      = $true
         processes    = @('claude')
@@ -881,8 +882,8 @@ function Invoke-Tick {
     $script:State = if (-not $script:Started) { 'Not started' }
         elseif ($script:Paused) { 'Paused' }
         elseif ($present) { 'Active' }
-        elseif ($busy) { 'Agents working' }
         elseif ($locked) { 'Locked' }
+        elseif ($busy) { 'Agents working' }
         else { 'Idle' }
     if ($script:State -eq 'Active') { $t.workedSec += $delta }
     elseif ($script:State -eq 'Agents working') { $t.workedSec += $delta; $t.backgroundSec += $delta }

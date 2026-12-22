@@ -115,8 +115,8 @@ the right counters.
 
 - It reads the time of the last keyboard or mouse input. Within the idle threshold
   (5 minutes by default) you count as present, and the time counts as work.
-- A locked screen means you are not present.
-- While you are away or locked, time still counts if a background-work process is
+- A locked screen never counts as work, even if agents are still running.
+- While you are idle with the screen unlocked, time still counts if a background-work process is
   busy. By default that is `claude` (Claude Code): the tracker compares each process's
   CPU time between checks, and at least 2% of a core within the last 60 seconds counts
   as busy. This is how agent work is credited while you are away from the keyboard.
@@ -161,7 +161,7 @@ the right counters.
 | `alwaysOnTop` | `false` | `true` floats the widget above all windows |
 | `trackAllApps` | `true` | `false` tracks only the pinned apps |
 | `apps` | Herdr, Claude | Pinned apps: a display name and the process names that belong to it |
-| `backgroundWork` | `claude`, 2%, 60 s | Which processes count as work while you are away, and how busy they must be |
+| `backgroundWork` | `claude`, 2%, 60 s | Which processes count as work while you are idle with the screen unlocked, and how busy they must be |
 
 Example of pinning another app:
 
