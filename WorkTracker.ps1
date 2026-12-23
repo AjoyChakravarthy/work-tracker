@@ -940,7 +940,7 @@ function Invoke-Tick {
 
     Test-Alerts
     Test-WeekAlert
-    if (($now - $script:LastSave).TotalSeconds -ge 60) { Save-Today }
+    if (($now - $script:LastSave).TotalSeconds -ge 15) { Save-Today }
     Update-UI
 }
 
@@ -1345,6 +1345,24 @@ $desktopTimer.Start()
 $window.add_ContentRendered({ Send-WidgetToDesktop })
 $window.add_Deactivated({ Send-WidgetToDesktop })
 $window.add_Closing({ Stop-App })
+# Save right away when the PC goes to sleep / hibernates, or when Windows shuts
+# down, restarts or signs out, so nothing is lost if the process never comes back.
+try {
+    [Microsoft.Win32.SystemEvents]::add_PowerModeChanged({
+        param($s, $e)
+        try {
+            if ($e.Mode -eq [Microsoft.Win32.PowerModes]::Suspend) {
+                Invoke-SafeTick
+                Save-Today
+            } elseif ($e.Mode -eq [Microsoft.Win32.PowerModes]::Resume) {
+                $script:LastTick = [DateTime]::UtcNow   # the time asleep is not work
+            }
+        } catch { Write-Log "PowerModeChanged: $_" }
+    })
+    [Microsoft.Win32.SystemEvents]::add_SessionEnding({
+        try { Invoke-SafeTick; Save-Today } catch { Write-Log "SessionEnding: $_" }
+    })
+} catch { Write-Log "SystemEvents: $_" }
 $window.Dispatcher.add_UnhandledException({
     param($s, $e)
     Write-Log "Unhandled: $($e.Exception)"

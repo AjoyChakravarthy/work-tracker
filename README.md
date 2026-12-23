@@ -132,8 +132,10 @@ the right counters.
 
 **Saving**
 
-- Today's record is written to `data\YYYY-MM.json` once a minute and on quit, pause,
-  target changes and alerts. A crash loses at most a minute.
+- Today's record is written to `data\YYYY-MM.json` every 15 seconds and on quit, pause,
+  target changes and alerts. It is also written the moment the PC goes to sleep or
+  hibernates, and when Windows shuts down, restarts or signs out. A crash or power
+  cut loses at most 15 seconds.
 - At midnight the day is closed and a new one starts.
 - The weekly total is the saved days of the current week plus today's live time. The
   week starts on Monday unless `weekStartsOn` says otherwise.
